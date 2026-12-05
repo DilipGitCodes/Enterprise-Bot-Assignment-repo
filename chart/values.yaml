@@ -1,0 +1,27 @@
+replicaCount: 2
+
+image:
+  repository: dilip555/eb-demo-app
+  tag: "0.0.1"
+  pullPolicy: IfNotPresent
+
+config:
+  appName: demo-app
+  version: "1.0.0"
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+ingress:
+  enabled: true
+  host: demo.local
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
