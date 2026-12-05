@@ -168,20 +168,50 @@ VERSION: 2.0.0
 
 ### ---------------------------------
 
-## How I Used AI
+# Enterprise Bot Task
 
-I used ChatGPT as a technical assistant during the assignment, mainly for:
+Parts 1 to 5: a small HTTP service and non-root Docker image, a Helm chart, a local kind deployment, a debug lab (`lab/FINDINGS.md`), and a written answer (`ANSWERS.md`).
 
-- Clarifying Kubernetes, Helm, kind, and Docker concepts while implementing the solution.
-- Reviewing my Helm templates and `setup.sh` for correctness and idempotency.
-- Troubleshooting issues encountered while running the application locally, such as kind networking, Ingress configuration, and Kubernetes deployment errors.
-- Helping interpret Kubernetes error messages and suggesting diagnostic commands.
-- Reviewing the approach to the Part 4 debugging process and helping me understand the symptoms before making changes.
+## Resource requests and limits
 
-I executed the commands myself, verified the results on my local kind cluster, and made the final changes based on the observed behaviour. I did not use AI-generated or fabricated command output as evidence. For Part 4, the findings and session recording are based on my actual cluster and terminal session.
+| | CPU | Memory |
+|---|---|---|
+| requests | `100m` | `128Mi` |
+| limits | `250m` | `256Mi` |
 
-One example was the initial `ingress-nginx` setup: I encountered a connectivity issue when accessing `demo.local`. By investigating the kind container port mappings, I identified that ports 80/443 needed to be mapped to the kind control-plane node. I then incorporated the required configuration into the setup process.
+These are estimates for a small, mostly idle Node.js service. I did not load-test them.
 
-I also used ChatGPT to help interpret the `runAsNonRoot` error in Part 4. I verified the suggested diagnosis against the actual Kubernetes events before modifying the chart.
+- **Memory 128Mi request, 256Mi limit.** An idle Node process sits well below the request, and the limit (2x) leaves room for spikes while still stopping a runaway process.
+- **CPU 100m request, 250m limit.** The service does almost no work between requests, so a small guaranteed share is enough to schedule two replicas. The risk of the limit is throttling under load, which shows up as latency, not errors.
 
+In the debug lab, the metrics workload asked for a `2` CPU request and `4` CPU limit. The LimitRange caps CPU at `1` per container, so I set it to `50m`/`64Mi` requests and `200m`/`128Mi` limits, matching the other lab workloads.
 
+## What I skipped, and the risk
+
+- **Load testing.** The numbers above may waste capacity or cause throttling and OOM kills.
+- **Tests, CI, image scanning, digest pinning.** Regressions and CVEs are only caught by hand.
+- **TLS and NetworkPolicies.** Traffic is plain HTTP and any pod can reach the service.
+- **Hardened `securityContext` in the app chart.** The image runs as non-root, but the chart does not enforce it.
+- **HPA and PodDisruptionBudget.** No scaling for spikes, and a node drain could take both replicas down.
+- **Two lab defects.** The reporter's JSON-parse failure and the in-cluster `verify` checks are unfinished (`lab/FINDINGS.md`).
+- **Tightening the lab's migrate Job.** I set `runAsNonRoot: false` and `readOnlyRootFilesystem: false` on it. The better fix is `runAsNonRoot: true` with `runAsUser: 65532`.
+- **Rendering the chart where I wrote it.** Run `helm lint ./chart` and `helm template` before relying on it.
+
+## What I would change for production
+
+- Build, scan, and push the image in CI, pin it by digest, and deploy through a pipeline or GitOps.
+- Measure real usage and set requests and limits from it.
+- Run 3+ replicas with topology spread, a PodDisruptionBudget, an HPA, and a `startupProbe`.
+- Enforce `runAsNonRoot`, a read-only root filesystem, dropped capabilities, NetworkPolicies, and least-privilege RBAC in the chart.
+- Terminate TLS with cert-manager and move off the end-of-life `ingress-nginx` to the Gateway API, using the staged migration in `ANSWERS.md`.
+- Add logs, metrics, alerts, and secret management.
+
+## How I used AI
+
+I used Claude (Anthropic) in a chat session. [Edit this to match the assessment's AI policy and what you did yourself.]
+
+- **What it did.** It drafted the service, Dockerfile, chart, `ANSWERS.md`, `FINDINGS.md`, and this README. It also explained errors I pasted and suggested diagnostic commands for the lab.
+- **What it could not do.** It had no access to my cluster and never ran `kubectl`, `helm`, `kind`, or Docker. I ran every command myself and pasted the real output back, and `FINDINGS.md` is based on that output.
+- **Where I differed.** I first applied `runAsNonRoot: false` on the migrate Job instead of its suggested numeric `runAsUser`, which is why that item is listed above. Some early suggestions were wrong and needed correcting from real output, for example a probe moved to the app's default port that made the pod `Ready` while the Service still pointed at a closed port.
+
+I reviewed what I committed, and anything I could not verify is listed above as skipped or unfinished.
